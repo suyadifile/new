@@ -23,3 +23,29 @@ Sebelum menjalankan, tinjau isi `upgrade-xray.sh` dan installer upstream. Pastik
 - `speedtest_cli.py`: utilitas Python.
 - `upgrade-xray.sh`: upgrade Xray-core untuk Ubuntu 24.04+.
 - `versi`: nomor versi proyek.
+
+## Panel Administrasi Xray
+
+Panel administrasi Python tersedia di `menu/vps-menu.py`. Panel ini terpisah dari installer VPS baru dan tidak dijalankan secara otomatis.
+
+### Persyaratan
+- Ubuntu dengan systemd.
+- Xray di `/usr/local/bin/xray`.
+- Konfigurasi Xray di `/usr/local/etc/xray/config.json`.
+- Nginx dengan konfigurasi domain pada `sites-enabled`.
+
+### Pemasangan manual
+
+Panel ditujukan untuk VPS yang sudah menjalankan Xray dan Nginx. Tinjau kode terlebih dahulu, lalu jalankan sebagai root:
+
+    if [ -f /usr/local/bin/menu ]; then cp -a /usr/local/bin/menu /usr/local/bin/menu.backup; fi
+    install -o root -g root -m 755 menu/vps-menu.py /usr/local/bin/menu
+    python3 -m py_compile /usr/local/bin/menu
+
+Jalankan panel dengan perintah `menu`.
+
+Untuk rollback jika cadangan tersedia, jalankan sebagai root: `cp -a /usr/local/bin/menu.backup /usr/local/bin/menu`. Jika belum ada cadangan, pulihkan menu dari sumber instalasi sebelumnya.
+
+Panel menyediakan pengelolaan akun Xray, tema tampilan, informasi sistem, dan kontrol layanan. Domain dibaca dari konfigurasi Nginx.
+
+**Catatan:** Proses pemasangan panel tidak mengubah konfigurasi Xray atau Nginx. Namun, tindakan tambah dan hapus akun mengubah konfigurasi Xray serta me-restart layanan. Fitur Update Sistem masih belum diaktifkan. Tinjau kode dan siapkan cadangan sebelum menggunakan panel pada server produksi.
