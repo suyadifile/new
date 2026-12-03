@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+import socket
+import socketserver
+import select
+import hashlib
+import base64
+import time
+
+LISTEN_HOST = "0.0.0.0"
+LISTEN_PORT = 2082
+TARGET = ("127.0.0.1", 143)
+MAX_HEADER = 16384
+IDLE_TIMEOUT = 180
+
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        client = self.request
+        target = None
+
+        try:
+            client.settimeout(10)
+            data = b""
+
+            while b"\r\n\r\n" not in data:
+                part = client.recv(4096)
+                if not part:
+                    return
+                data += part
+                if len(data) > MAX_HEADER:
+                    client.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\n\r\n")
+                    return
+
+            header, extra = data.split(b"\r\n\r\n", 1)
+            headers = {}
+
+            for line in header.decode("latin-1").split("\r\n")[1:]:
+                if ":" in line:
+                    key, value = line.split(":", 1)
+                    headers[key.strip().lower()] = value.strip()
+
+            host = headers.get("x-real-host", "127.0.0.1:143")
+            if host not in ("127.0.0.1:143", "localhost:143", "127.0.0.1", "localhost"):
+                client.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                return
+
+            target = socket.create_connection(TARGET, timeout=10)
+            target.settimeout(None)
+            client.settimeout(None)
+
+            response = (
+                b"HTTP/1.1 101 Switching Protocols\r\n"
+                b"Upgrade: websocket\r\n"
+                b"Connection: Upgrade\r\n"
+            )
+
+            key = headers.get("sec-websocket-key")
+            if key:
+                accept = base64.b64encode(
+                    hashlib.sha1(
+                        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
+                    ).digest()
+                )
+                response += b"Sec-WebSocket-Accept: " + accept + b"\r\n"
+
+            client.sendall(response + b"\r\n")
+
+            if extra:
+                target.sendall(extra)
+
+            sockets = [client, target]
+            last_activity = time.monotonic()
+
+            while True:
+                readable, _, exceptional = select.select(
+                    sockets, [], sockets, 5
+                )
+
+                if exceptional:
+                    break
+
+                if not readable:
+                    if time.monotonic() - last_activity > IDLE_TIMEOUT:
+                        break
+                    continue
+
+                for source in readable:
+                    chunk = source.recv(16384)
+                    if not chunk:
+                        return
+
+                    destination = target if source is client else client
+                    destination.sendall(chunk)
+                    last_activity = time.monotonic()
+
+        except (OSError, ValueError):
+            pass
+        finally:
+            if target:
+                target.close()
+            try:
+                client.close()
+            except OSError:
+                pass
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 128
+
+if __name__ == "__main__":
+    with Server((LISTEN_HOST, LISTEN_PORT), Handler) as server:
+        print("SSH WebSocket listening on port", LISTEN_PORT, flush=True)
+        server.serve_forever()

@@ -1,0 +1,10 @@
+#!/usr/bin/python3
+from ws_proxy_common_v2 import serve
+serve({
+    'listen_host': '0.0.0.0',
+    'listen_port': 2086,
+    'backend_host': '127.0.0.1',
+    'backend_port': 1194,
+    'allowed_hosts': {'localhost:1194', '127.0.0.1:1194'},
+    'default_host': '127.0.0.1:1194',
+})

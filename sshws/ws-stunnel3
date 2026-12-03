@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+import socket
+import threading
+import select
+
+LISTEN_HOST = '127.0.0.1'
+LISTEN_PORT = 700
+TARGET_HOST = '127.0.0.1'
+TARGET_PORT = 143
+BUFFER_SIZE = 16384
+
+
+def relay(client, target):
+    sockets = [client, target]
+    try:
+        while True:
+            readable, _, exceptional = select.select(
+                sockets, [], sockets, 300
+            )
+            if exceptional or not readable:
+                break
+            for current in readable:
+                data = current.recv(BUFFER_SIZE)
+                if not data:
+                    return
+                other = target if current is client else client
+                other.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+
+
+def handle(client):
+    target = None
+    try:
+        client.settimeout(15)
+        request = b''
+        while b'\r\n\r\n' not in request and len(request) < 16384:
+            chunk = client.recv(4096)
+            if not chunk:
+                return
+            request += chunk
+
+        if b'\r\n\r\n' not in request:
+            return
+
+        headers = request.split(b'\r\n\r\n', 1)[0].decode(
+            'latin-1', 'replace'
+        )
+        header_map = {}
+        for line in headers.split('\r\n')[1:]:
+            if ':' in line:
+                key, value = line.split(':', 1)
+                header_map[key.strip().lower()] = value.strip()
+
+        host = header_map.get(
+            'x-real-host', '127.0.0.1:143'
+        ).lower()
+
+        if host not in ('127.0.0.1:143', 'localhost:143'):
+            client.sendall(
+                b'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'
+            )
+            return
+
+        target = socket.create_connection(
+            (TARGET_HOST, TARGET_PORT), timeout=10
+        )
+        client.settimeout(None)
+        target.settimeout(None)
+
+        client.sendall(
+            b'HTTP/1.1 101 Switching Protocols\r\n'
+            b'Upgrade: websocket\r\n'
+            b'Connection: Upgrade\r\n'
+            b'Sec-WebSocket-Accept: foo\r\n\r\n'
+        )
+
+        remainder = request.split(b'\r\n\r\n', 1)[1]
+        if remainder:
+            target.sendall(remainder)
+
+        relay(client, target)
+
+    except OSError:
+        pass
+    finally:
+        for sock in (client, target):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+
+def main():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((LISTEN_HOST, LISTEN_PORT))
+    server.listen(128)
+
+    while True:
+        client, _ = server.accept()
+        threading.Thread(
+            target=handle, args=(client,), daemon=True
+        ).start()
+
+
+if __name__ == '__main__':
+    main()

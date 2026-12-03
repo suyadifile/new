@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+/archive/
+/setup.sh.legacy-unsafe-*
+*.bak-*

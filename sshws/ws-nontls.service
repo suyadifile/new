@@ -1,0 +1,15 @@
+[Unit]
+Description=SSH Dropbear WebSocket Non-TLS
+After=network.target dropbear.service
+Wants=dropbear.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /usr/local/bin/ws-dropbear3
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

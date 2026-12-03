@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+import socket
+import socketserver
+import select
+
+HOST = "0.0.0.0"
+PORT = 2086
+TARGET = ("127.0.0.1", 1194)
+RESPONSE = (
+    b"HTTP/1.1 101 Switching Protocols\r\n"
+    b"Upgrade: websocket\r\n"
+    b"Connection: Upgrade\r\n"
+    b"Sec-WebSocket-Accept: foo\r\n\r\n"
+)
+
+class Handler(socketserver.BaseRequestHandler):
+    def handle(self):
+        client = self.request
+        client.settimeout(10)
+        target = None
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 16384:
+                chunk = client.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+
+            header = data.split(b"\r\n\r\n", 1)[0]
+            headers = {}
+            for line in header.split(b"\r\n")[1:]:
+                if b":" in line:
+                    k, v = line.split(b":", 1)
+                    headers[k.strip().lower()] = v.strip().lower()
+
+            host = headers.get(b"x-real-host", b"127.0.0.1:1194")
+            if host not in (b"127.0.0.1:1194", b"localhost:1194"):
+                client.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                return
+
+            target = socket.create_connection(TARGET, timeout=10)
+            client.sendall(RESPONSE)
+            client.settimeout(None)
+            target.settimeout(None)
+
+            remainder = data.split(b"\r\n\r\n", 1)[1]
+            if remainder:
+                target.sendall(remainder)
+
+            sockets = [client, target]
+            while True:
+                readable, _, errors = select.select(sockets, [], sockets, 60)
+                if errors or not readable:
+                    break
+                for src in readable:
+                    chunk = src.recv(4096)
+                    if not chunk:
+                        return
+                    dst = target if src is client else client
+                    dst.sendall(chunk)
+        except (OSError, socket.timeout):
+            pass
+        finally:
+            if target:
+                target.close()
+            client.close()
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+if __name__ == "__main__":
+    with Server((HOST, PORT), Handler) as server:
+        print("SSH/OpenVPN WebSocket listening on port", PORT, flush=True)
+        server.serve_forever()
