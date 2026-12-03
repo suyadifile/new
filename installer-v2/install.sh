@@ -12,6 +12,7 @@ INSTALL_STARTED=0
 NGINX_WAS_ACTIVE=0
 NGINX_WAS_ENABLED=0
 WEBROOT_CREATED=0
+MENU_INSTALLED=0
 
 rollback() {
     local rc=$?
@@ -27,6 +28,10 @@ rollback() {
         systemctl disable --now sshws-v2.service 2>/dev/null || true
         systemctl disable --now dropbear-ws-backend.service 2>/dev/null || true
 
+        # Hapus panel hanya jika dipasang oleh proses installer ini.
+        if (( MENU_INSTALLED == 1 )); then
+            rm -f /usr/local/bin/menu
+        fi
         # Hapus unit yang dibuat installer.
         rm -f /etc/systemd/system/sshws-v2.service
         rm -f /etc/systemd/system/dropbear-ws-backend.service
@@ -91,9 +96,14 @@ fail() {
 for f in \
     "$ROOT_DIR/xray/generate.py" \
     "$ROOT_DIR/sshws/ws-dropbear3-v2" \
-    "$ROOT_DIR/sshws/ws_proxy_common_v2.py"; do
+    "$ROOT_DIR/sshws/ws_proxy_common_v2.py" \
+    "$ROOT_DIR/../menu/vps-menu.py"; do
     [[ -s "$f" ]] || fail "File sumber tidak ditemukan: $f"
 done
+
+
+[[ ! -e /usr/local/bin/menu ]] ||
+    fail "Perintah /usr/local/bin/menu sudah ada. Tidak akan menimpanya."
 
 for f in \
     "/etc/nginx/sites-available/${SITE_NAME}.conf" \
@@ -308,7 +318,16 @@ systemctl enable --now xray.service
 nginx -t
 systemctl reload nginx
 
-echo "[8/8] Menyimpan informasi konfigurasi..."
+echo "[8/9] Memasang panel administrasi Xray..."
+install -o root -g root -m 0755 \
+    "$ROOT_DIR/../menu/vps-menu.py" /usr/local/bin/menu
+MENU_INSTALLED=1
+
+python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(), str(p), "exec")' \
+    /usr/local/bin/menu ||
+    fail "Pemeriksaan sintaks panel terpasang gagal."
+
+echo "[9/9] Menyimpan informasi konfigurasi..."
 install -o root -g root -m 0600 \
     "$WORK_DIR/generated/credentials.json" \
     "/root/sshws-xray-${DOMAIN}-credentials.json"
