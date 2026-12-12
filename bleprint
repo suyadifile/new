@@ -1,0 +1,585 @@
+MASTER BLUEPRINT
+VPN MANAGEMENT SYSTEM
+V1.6 — CONSOLIDATED MASTER DESIGN BASELINE
+Standalone • Self-hosted • White-label • Portable • Remote Multi-Node
+
+STATUS: DESIGN BASELINE — BELUM IMPLEMENTASI
+Konsolidasi V1.2 + Technical Architecture V1.0 + Portable V1.3 + Remote Multi-Node V1.4 + keputusan terbaru Opsi B.
+Tanggal: 11 Desember 2026
+
+
+Daftar Isi
+
+
+
+0. Status, otoritas, dan cara membaca
+Versi 1.6 | Konsolidasi arsitektur, aturan bisnis, portabilitas hosting, dan Remote Multi-Node. Tanggal: 11 Desember 2026.
+STATUS: DESIGN BASELINE — BELUM IMPLEMENTASI. Dokumen ini menetapkan rancangan normatif. Dokumen ini bukan bukti bahwa source code, installer, integrasi, deployment, benchmark, atau pengujian telah tersedia.
+Dokumen ini menggantikan V1.3 sebagai Master Blueprint konsolidasi dan menyerap keputusan relevan dari Blueprint V1.2, Technical Architecture Specification V1.0, serta Addendum Remote Multi-Node V1.4. Dokumen teknis turunan berikutnya wajib konsisten dengan V1.6.
+Bahasa normatif: WAJIB = syarat penerimaan; DILARANG = larangan; SEBAIKNYA = rekomendasi kuat yang hanya boleh dikecualikan dengan alasan tertulis; BOLEH = opsi yang harus tetap aman.
+Setiap perubahan setelah baseline harus dicatat sebagai keputusan perubahan: nomor versi, alasan, dampak bisnis, keamanan, data, kompatibilitas, migrasi, dan persetujuan Super Admin untuk perubahan master software.
+
+1. Tujuan produk dan definisi
+Produk adalah master source code VPN Management System yang reusable, standalone, self-hosted, white-label, multi-instance, dan mengelola banyak VPN Node jarak jauh melalui satu Control Plane per instalasi.
+Satu instalasi Master mengelola banyak Node lintas provider dan region. Contoh: Control Plane di web hosting yang kompatibel, sementara Node berada pada VPS DigitalOcean Singapore, US, atau provider lain. Website bukan VPN server dan tidak wajib berada pada mesin yang sama dengan Node.
+Setiap instalasi milik dan dikendalikan operator yang memasangnya. Tidak boleh ada akun pembuat tersembunyi, backdoor, central kill switch, lisensi wajib yang menghubungi pembuat source, atau telemetry wajib ke pihak pembuat.
+PionPerkasa hanya contoh brand. Nama, logo, warna, domain, katalog, mata uang, kebijakan harga, dan konten harus dapat diubah melalui Admin Panel.
+Istilah: Control Plane = website/API/database/worker pusat; Node = VPS remote yang menjalankan Xray-core dan Node Agent; Agent = daemon terbatas yang menerima instruksi terotorisasi dari Control Plane; Master = paket source code aplikasi pusat dan tooling rilisnya.
+
+2. Prinsip arsitektur dan kepemilikan
+Setiap instalasi independen: database, secrets, sertifikat, backup, domain, payment accounts, Cloudflare credentials, dan konfigurasi tidak dibagi antarinstalasi.
+Tidak ada koneksi wajib ke server pembuat source code untuk aktivasi, operasional, atau pemulihan.
+Tidak ada akses creator/admin tersembunyi; first Super Admin dibuat oleh pemilik saat instalasi awal.
+Tidak ada remote code execution umum, arbitrary shell, atau fitur terminal bebas dari Admin Panel.
+Admin mengelola Node melalui website setelah enrollment; terminal hanya untuk bootstrap awal Node, recovery terkontrol, dan operasi host yang memang tidak dapat dilakukan aman dari UI.
+UI tidak boleh menampilkan kontrol palsu. Tombol, status, integrasi, dan hasil operasi harus terhubung ke backend nyata dan memiliki state/evidence.
+Operasi lintas sistem tidak diasumsikan atomik. Gunakan workflow durable, idempotency, reconciliation, audit, dan status UNKNOWN jika hasil eksternal belum dapat dipastikan.
+
+3. Topologi sistem
+Control Plane terdiri dari Public Website, Customer Portal, Admin Portal, API, PostgreSQL, worker, scheduler, dan konfigurasi integrasi. Komponen tersebut dipasang pada satu hosting yang memenuhi persyaratan atau dibagi ke beberapa komponen sesuai deployment profile.
+Setiap Node remote menjalankan Linux yang didukung, Xray-core, Node Agent, identitas mTLS, adapter Xray, health probes, quota sampler, dan local operation journal.
+Browser hanya berkomunikasi dengan Control Plane melalui HTTPS. Browser tidak boleh mengakses Agent, Xray API, PostgreSQL, Redis, atau worker ports secara langsung.
+Agent memulai koneksi keluar (outbound-first) ke Control Plane melalui kanal mTLS bila memungkinkan. Control Plane tidak membutuhkan SSH ke Node untuk operasi rutin.
+Node tambahan didaftarkan melalui menu Admin → Server → Tambah Server tanpa memasang ulang website atau Node lain.
+
+4. Deployment portability: cPanel, Plesk, VPS, cloud
+Source code harus memiliki deployment profiles dan installer/preflight untuk mendeteksi kemampuan lingkungan. Tidak boleh mengklaim kompatibel universal dengan semua paket cPanel/Plesk/shared hosting.
+Profil
+Control Plane
+Node VPN
+Catatan
+
+A — All-in-one Linux
+Satu VPS Linux menjalankan web, API, DB, worker, scheduler
+VPS yang sama atau remote
+Cocok untuk lab/awal; isolasi resource dan backup wajib.
+
+B — Split Control Plane + Nodes
+Dedicated VPS/cloud atau managed services
+Banyak VPS remote
+Profil produksi yang direkomendasikan saat skala meningkat.
+
+C — cPanel/Plesk + external backend
+cPanel/Plesk untuk frontend/static/public site; API/worker/DB pada runtime terpisah bila hosting tidak mendukung
+VPS remote
+Gunakan hanya jika persyaratan runtime dipenuhi atau backend dipisahkan.
+
+D — Compatible application hosting
+Hosting aplikasi yang mendukung persistent ASGI, worker, scheduler, DB connectivity, outbound TLS
+VPS remote
+Lulus preflight dan acceptance test sebelum dipakai.
+
+cPanel/Plesk hanya dapat menjalankan seluruh Control Plane bila paket hosting benar-benar mendukung Python ASGI persistent process, worker jangka panjang, scheduler, koneksi database, filesystem/permissions, outbound TLS, process supervision, dan kebutuhan resource. Jika tidak, gunakan hosting tersebut hanya untuk komponen yang didukung dan tempatkan API/worker/DB pada runtime terpisah.
+Installer Master harus memeriksa kemampuan hosting, menampilkan PASS/WARN/FAIL per prasyarat, memberi rekomendasi deployment profile, dan menghentikan instalasi yang tidak aman. Tidak boleh menyiasati larangan provider atau menyatakan berhasil jika worker/scheduler tidak berjalan.
+
+5. Pilihan stack dan arsitektur aplikasi
+Baseline stack: FastAPI modular monolith untuk API/domain services; React + TypeScript untuk frontend; PostgreSQL sebagai business source of truth; Redis untuk cache, ephemeral coordination, rate limit, dan dispatch opsional; durable jobs/outbox/inbox disimpan di PostgreSQL; worker dan scheduler berjalan sebagai proses terpisah.
+Tidak menggunakan microservices pada fase awal. Batas modul internal harus tegas agar kelak dapat dipisah tanpa menulis ulang aturan domain.
+Reverse proxy/ingress menangani TLS, security headers, body/time limits, routing, dan rate limiting. PostgreSQL, Redis, worker admin ports, Agent management ports, dan Xray API tidak boleh diekspos publik.
+Frontend memiliki route/layout terpisah untuk Public Website, Customer Portal, dan Admin Portal. Semua otorisasi ditegakkan di backend; menyembunyikan tombol di frontend bukan kontrol keamanan.
+
+6. Portal dan modul produk
+Public Website: halaman utama, produk, harga, FAQ, kebijakan, status layanan, kontak, dan branding.
+Customer Portal: registrasi/login, profil, order, invoice, payment status, akun VPN, konfigurasi, expiry, kuota, notifikasi, dan bantuan.
+Trial Portal: akses trial sesuai aturan anti-abuse dan batas yang dapat dikonfigurasi.
+Admin Portal: dashboard, customer, katalog, harga, order, pembayaran, akun, server/Node, Agent, protokol, kuota, kapasitas, trial, integrasi, notifikasi, audit, backup, update, dan pengaturan.
+System Setup Wizard: first-run Super Admin, domain, SMTP, payment adapter, Cloudflare, storage, backup, timezone, policy, dan pemeriksaan kesiapan.
+Integrations: setiap provider memiliki form konfigurasi, secret masking, validasi, test connection, status, error, save, enable/disable, retry, dan history. Hanya tampilkan kontrol yang benar-benar didukung.
+
+7. Identity, roles, dan approvals
+First Super Admin dibuat saat instalasi awal melalui setup flow yang aman. Tidak ada default password, hidden user, atau akses creator.
+RBAC minimal: Super Admin, Infrastructure Admin, Operations Admin, Finance Admin, Support, Auditor, Customer. Permission granular per resource dan action.
+Admin wajib MFA. Step-up authentication diwajibkan untuk tindakan sensitif: perubahan payment credentials, CA/key operations, revoke Agent, decommission Node, restore, update master, perubahan policy kritis, dan ekspor data sensitif.
+Super Admin adalah otoritas persetujuan akhir untuk master software update dan Agent/Node software update. Operator lain dapat menyiapkan, memeriksa, dan mengusulkan; tidak dapat melewati approval.
+Approval harus mengikat rencana yang spesifik (plan hash), actor, approver, waktu, alasan, scope, expiry, dan hasil. Perubahan rencana membatalkan approval sebelumnya.
+
+8. Customer, katalog, dan paket
+Satu customer boleh memiliki beberapa akun VPN aktif, tunduk pada batas aktif yang dapat diatur Admin. Setiap akun memiliki identitas, server, protokol, kuota, masa aktif, credential, dan lifecycle sendiri.
+Paket premium dibedakan berdasarkan kuota bandwidth/data, bukan jumlah perangkat. Nilai contoh: Paket 1 = 300 GB, Paket 2 = 600 GB, Paket 3 = 900 GB, dan kenaikan 300 GB per tingkat. Admin dapat mengubah tier, nilai kuota, harga, dan ketersediaan.
+Durasi awal yang disediakan: 15, 30, dan 60 hari; Admin dapat menambah durasi khusus serta menetapkan batas validasi.
+Harga dapat bervariasi menurut kuota, durasi, protokol, server/group, promosi, pajak/biaya, dan mata uang. Order menyimpan immutable price snapshot sehingga perubahan katalog tidak mengubah transaksi yang sudah dibuat.
+Setiap pembelian premium membuat akun VPN baru secara default. Tidak ada renewal/top-up diam-diam pada akun lama. Renewal/top-up hanya dapat ditambahkan sebagai fitur terpisah dengan kebijakan dan persetujuan eksplisit.
+
+9. Trial
+Trial awal: Trial 1 = 3 hari, Trial 2 = 5 hari, Trial 3 = 7 hari; gratis. Nilai dan eligibility dapat diatur Admin.
+Admin menentukan Node/server yang eligible untuk trial. Trial harus menggunakan reservasi kapasitas, provisioning workflow, quota metering, expiry, dan deletion verification yang sama kuatnya dengan akun premium.
+Trial tanpa login dapat menggunakan opaque ownership token yang kuat, acak, terbatas waktu, hanya disimpan dalam bentuk hash di server, dan dikirim kembali ke pemegangnya. Jangan mengklaim IP, browser fingerprint, atau device fingerprint membuktikan identitas manusia/perangkat.
+Anti-abuse harus transparan, proporsional, memiliki batas retensi, dan tidak mengumpulkan data lebih dari kebutuhan. Aturan duplikasi dan appeal/recovery harus didefinisikan sebelum produksi.
+
+10. Server/Node registry dan eligibility
+Admin mendaftarkan Node melalui website. Data minimal: nama/label, region, provider, alamat endpoint, OS/arsitektur, kapasitas akun yang diizinkan, metadata protokol/inbound, group/tag, dan status enrollment.
+Status Server, Agent, dan Xray dipisahkan. Server: Pending Verification, Online, Offline, Maintenance, Archived. Agent: Pending Enrollment, Connected, Disconnected, Unauthenticated, Outdated, Unhealthy, Revoked. Xray: Running, Stopped, Unhealthy, Unknown.
+Node hanya eligible menerima akun baru bila enrollment sah, Agent connected/authenticated, versi kompatibel, Xray sehat, protokol/inbound sesuai, capacity available, tidak maintenance, dan tidak ada blocker operasional.
+Capacity formula: available_slots = max_accounts − active_accounts − reserved_slots. Reservasi dilakukan atomik. max_accounts adalah batas slot akun bisnis, bukan jaminan throughput, CPU, RAM, atau bandwidth.
+Server Offline/Maintenance tidak menerima assignment baru. Maintenance tidak otomatis mematikan akun existing. Decommission ditolak bila ada akun aktif, reservation, job pending, atau dependency. Super Admin approval diperlukan; arsipkan record dan revoke identity, jangan menghapus VPS/OS/data secara otomatis.
+
+11. Keputusan instalasi Node: Opsi B
+KEPUTUSAN BASELINE: Node dipersiapkan lebih dahulu di VPS melalui installer resmi, lalu didaftarkan/enrolled dari website Master. Website tidak menyimpan password root/SSH Node dan tidak menjalankan SSH bebas ke Node.
+VPS awal dapat kosong dengan OS yang didukung. Admin mengakses VPS melalui SSH dan menjalankan installer resmi satu kali. Setelah enrollment, pengelolaan operasional dilakukan dari website; terminal hanya untuk bootstrap awal, recovery, atau host-level operation yang memang memerlukan akses lokal.
+Menu Admin → Server → Tambah Server wajib menyediakan dua metode panduan: (A) Instalasi Sekali Perintah (One-Command Install), sebagai metode utama; (B) Instalasi Manual, sebagai metode alternatif untuk operator yang ingin menjalankan setiap langkah sendiri.
+One-Command Install: Admin membuat pending Node record di website, memilih OS/arsitektur dan versi yang didukung, lalu website menghasilkan instruksi/perintah instalasi yang terikat pada token enrollment sekali pakai. Admin menyalin perintah tersebut ke SSH VPS. Perintah harus mudah disalin, tetapi tidak boleh mengeksekusi script tak tervalidasi dari URL yang tidak diverifikasi.
+Token enrollment harus scoped ke satu pending Node, berumur pendek, single-use, dapat dicabut, memiliki rate limit, dan tidak memberikan akses shell. Hindari token permanen dan jangan menulis secret ke log. UI harus menjelaskan risiko menyimpan command di shell history; sediakan cara revoke/regenerate token.
+Installer melakukan preflight OS, versi, arsitektur, privilege, disk, RAM, network/DNS/time sync, port conflicts, firewall, existing Xray, existing Agent, dan kemungkinan konflik layanan. Installer menampilkan rencana perubahan dan meminta konfirmasi lokal sebelum perubahan destruktif.
+Installer memasang Xray-core versi yang didukung, Node Agent, konfigurasi jaringan/firewall yang diperlukan, service supervision, logging/health probes, local operation journal, dan sistem keamanan/identitas awal. Private key Agent dibuat lokal pada VPS dan tidak pernah dikirim ke website. CSR/public key dikirim untuk sertifikat client mTLS setelah token dan binding server divalidasi.
+Installer wajib memverifikasi signature/provenance dan checksum artefak, pin versi yang diketahui, menggunakan TLS verification, menolak downgrade yang tidak sah, dan menghasilkan laporan instalasi. Tidak boleh menjalankan arbitrary shell dari website.
+Instalasi Manual: website menampilkan daftar prasyarat, perintah dan urutan pemasangan yang eksplisit, konfigurasi file yang diperlukan, langkah enrollment, cara verifikasi, troubleshooting, serta cara uninstall/recovery. Langkah manual harus mencapai hasil dan policy yang sama dengan one-command installer.
+Setelah Agent terhubung, website menjalankan compatibility/health checks. Node tetap Pending Verification sampai semua pemeriksaan wajib lulus; baru kemudian Admin dapat mengaktifkannya. Kegagalan menampilkan tahap, error code, evidence yang disanitasi, dan tindakan perbaikan.
+Idempotency: installer mengenali instalasi parsial dan dapat melanjutkan dengan aman. Re-run tidak boleh membuat duplikasi service, sertifikat, inbound, firewall rule, atau akun. Uninstall tidak boleh menghapus data pelanggan atau Xray yang sudah ada tanpa konfirmasi dan pemeriksaan dependensi.
+Catatan: one-command bukan berarti website remote-exec melalui SSH. Admin tetap menjalankan perintah bootstrap di VPS. Sesudah pairing, control plane mengelola Node melalui Agent mTLS.
+
+12. Node Compatibility Specification
+Master harus menerbitkan matriks kompatibilitas yang eksplisit untuk OS/distribution/version, CPU architecture, Xray-core version, Agent version, protocol capabilities, schema/API version, dan installer version.
+Matriks hanya boleh menandai kombinasi sebagai Supported setelah CI/integration tests pada kombinasi tersebut. Unsupported, Deprecated, Experimental, dan Supported harus dibedakan.
+Preflight dan website menampilkan hasil PASS/WARN/FAIL beserta bukti: OS release, kernel/architecture, disk/RAM, Xray binary/version, Agent version, service status, protocol/inbound, certificate state, clock skew, connectivity, dan capacity.
+Node dengan versi unsupported, sertifikat invalid, Agent unauthenticated, Xray unhealthy, atau protokol yang tidak tersedia tidak boleh menerima provisioning baru.
+Perubahan compatibility matrix harus versioned dan disertai upgrade path, known limitations, minimum version, dan tanggal akhir dukungan.
+
+13. Agent trust, mTLS, dan command model
+Agent outbound-first mTLS. Transport dapat HTTPS long-poll, WebSocket, atau gRPC; final transport dipilih setelah proof-of-concept, threat review, dan pengujian hosting/provider.
+Enrollment: token sekali pakai dibuat oleh Control Plane dan diikat ke pending Node. Agent membuat private key lokal, mengirim CSR, Control Plane memvalidasi token dan metadata, lalu menerbitkan client certificate. Private key tidak meninggalkan Node.
+CA hierarchy: offline root CA, intermediate CA untuk issuance, per-Agent client certificate. Root private key tidak disimpan pada online Control Plane/database. Custody/recovery mechanism harus dipilih dan diuji sebelum produksi.
+Command allowlist dan schema versioned. Setiap command memiliki operation ID, nonce/deadline, Node binding, authorization, expiry, dan idempotency semantics. Agent menolak command replay, salah Node, expired, schema tidak dikenal, atau di luar allowlist.
+Agent berjalan dengan service account minimum privilege. Batasi executable, file path, system calls, network egress, filesystem access, dan capability. Tidak ada generic shell, arbitrary file write, atau akses lintas Node.
+Certificate lifecycle mencakup issuance, renewal, rotation, revoke, expiry alert, recovery/re-enrollment, dan incident response saat Node compromise.
+
+14. Xray integration
+Xray-core adalah engine baseline. Jangan menginstal Xray dan V2Ray bersamaan tanpa kebutuhan/adapter teruji. Dukungan protokol harus ditetapkan berdasarkan kemampuan Xray versi yang didukung dan diuji.
+Xray adapter menyediakan create, inspect, update bila diizinkan, delete, health, stats, dan capability discovery. Setiap operasi terikat pada immutable internal account ID dan external identity mapping.
+Create hanya VERIFIED setelah post-create inspect membuktikan identity, config, protocol/inbound, dan metadata sesuai. Delete harus exact identity-bound, bukan wildcard; post-delete inspect wajib.
+Perubahan config menggunakan atomic write, backup, schema validation, controlled reload/restart, dan post-check. Dampak restart harus dinyatakan; jangan melakukan restart global tersembunyi.
+Versi Xray/Agent/Control Plane harus diuji bersama. Klaim kompatibilitas tidak boleh berdasarkan asumsi atau sekadar berhasil mengunduh binary.
+
+15. Multi-protocol account model
+Satu VPN Account dapat memiliki satu atau beberapa protocol identities yang ditautkan ke satu internal account. Quota account berlaku agregat lintas semua protokol yang diaktifkan.
+Setiap protocol identity memiliki external ID yang immutable, server binding, protocol/inbound, credential reference, dan status. Jangan menggunakan email/username customer sebagai external primary key.
+Customer portal menampilkan konfigurasi tiap protokol, server/region, status, expiry, quota total dan pemakaian, serta waktu sinkronisasi terakhir.
+
+16. Quota and metering
+Kuota account = total upload + download dari seluruh protocol identities yang terhubung ke account tersebut. Paket bertingkat dibedakan berdasarkan total data, bukan jumlah perangkat.
+Agent mengirim raw counter samples per server, account, protocol identity, arah upload/download, epoch, sequence/time, unit, dan source version.
+Control Plane menghitung delta ledger secara idempotent. Gunakan unique sample/event identity. Counter reset atau restart harus memulai epoch baru dan tidak boleh menghasilkan pemakaian negatif atau double-count.
+Tampilkan quota freshness/last_synced_at. Jika data stale atau Agent disconnected, UI harus menyatakan bahwa pemakaian belum mutakhir. Jangan mengklaim hard real-time quota enforcement bila sampling/propagation delay belum dibuktikan.
+Quota enforcement harus mendefinisikan threshold, grace/overshoot policy, race handling, update propagation, and reconciliation. Penyesuaian manual harus memiliki alasan, actor, nilai sebelum/sesudah, dan audit.
+
+17. Order, payment, capacity, provisioning state machines
+Order, Payment Attempt, Capacity Reservation, Provisioning Job, dan VPN Account adalah entitas dan state machine terpisah. Status satu entitas tidak boleh digunakan sebagai bukti status entitas lain.
+Order menyimpan immutable product/price snapshot. Payment adapter mengembalikan normalized state dan provider evidence. Webhook masuk ke durable inbox dengan deduplication; signature dan amount/currency/reference diverifikasi.
+Kapasitas direservasi atomik sebelum payment/fulfillment sesuai kebijakan checkout. Reservation memiliki TTL, ownership, unique constraints, expiry, dan safe release. Nilai TTL final menjadi konfigurasi/keputusan implementasi setelah uji.
+Canonical flow: create order + price snapshot → reserve capacity → payment pending → verify provider payment → PAID → enqueue provisioning → Agent creates Xray identities → inspect/verify → account ACTIVE → set service_started_at and expires_at.
+Masa layanan dimulai hanya setelah provisioning terverifikasi dan Account ACTIVE. Payment PAID tidak berarti akun sudah aktif.
+Jika pembayaran belum terverifikasi, order/payment tetap pending/unknown sesuai bukti; saat timeout yang aman, batalkan dan release reservation setelah reconciliation.
+Jika payment PAID tetapi provisioning gagal, payment tetap PAID. Sistem harus masuk recovery workflow: retry idempotent, pindah Node bila kebijakan dan customer consent memungkinkan, atau refund/manual resolution. Jangan menyatakan transaksi gagal total atau menghapus bukti pembayaran.
+Unknown external outcome = UNKNOWN, bukan FAILED. Lakukan inspect/reconciliation sebelum retry untuk mencegah akun ganda atau charge ganda.
+
+18. Account lifecycle, expiry, deletion
+Status akun mencakup Pending Provisioning, Active, Deletion Pending, Expired, Failed/Recovery sesuai definisi state machine. Transisi harus tercatat dan divalidasi.
+Pada timestamp expires_at yang tepat, sistem membuat deletion job. Agent menghapus exact protocol identities dari Xray dan melakukan post-delete inspect.
+Akun baru ditandai EXPIRED setelah seluruh identitas Xray dipastikan tidak ada. Jika Node offline atau deletion tidak terkonfirmasi, status tetap Deletion Pending/Unknown dan retry/reconciliation berjalan aman.
+Tidak ada grace period. Tidak ada perpanjangan akun lama secara diam-diam. Pembelian ulang menghasilkan akun baru dengan credential baru.
+Record historis tetap dipertahankan setelah penghapusan Xray terverifikasi. Retensi konfigurasi/credential sensitif harus mengikuti minimisasi dan kebijakan retensi; jangan menyimpan secret VPN mentah tanpa kebutuhan.
+Deletion job idempotent, exact-target, retry bounded/backoff, dan alert untuk backlog. Tidak boleh menghapus identity lain karena username reuse atau wildcard.
+
+19. Payment adapters and finance
+Payment bersifat provider-independent melalui adapter interface. Provider pertama bukan bagian dari domain inti.
+Setiap adapter mendukung capability declaration, create/expire payment, verify status, webhook verification, reconciliation, refund bila tersedia, error normalization, dan sandbox tests.
+Admin dapat mengonfigurasi provider dari website. Secret disimpan encrypted/masked; tidak dikembalikan ke browser setelah save. Test connection tidak boleh membuat transaksi riil tanpa konfirmasi.
+Provider account onboarding, merchant verification, QR/settlement setup, dan otorisasi eksternal tetap memerlukan tindakan pemilik di portal provider.
+Financial ledger dan provider evidence harus dapat direkonsiliasi. Jangan menyamakan status callback dengan settlement final tanpa kontrak provider yang diverifikasi.
+
+20. Cloudflare, SMTP, and external integrations
+Cloudflare integration mendukung hanya fitur yang tersedia pada API, plan, zone/account scope, dan permissions yang benar-benar dimiliki. UI menyatakan fitur tidak tersedia jika plan/permission tidak mendukung.
+SMTP settings: host, port, TLS mode, username, password/app password, sender identity. Fitur test connection dan test email terpisah; jangan menampilkan secret.
+Setiap integrasi mempunyai Draft/Disabled/Testing/Connected/Degraded/Invalid/Revoked state, last_test_at, sanitized error, capability list, retry, and audit history.
+Tidak ada integrasi yang dianggap aktif hanya karena form berhasil disimpan. Status Connected membutuhkan test yang berhasil.
+
+21. Notifications and customer experience
+Notifikasi order, pembayaran, provisioning, expiry, quota threshold, server incident, dan support harus memiliki delivery attempts, retries, template version, dan status.
+Jangan menampilkan akun/config sebelum provisioning verified. Jika status pending, jelaskan bahwa pembayaran mungkin sudah diterima tetapi layanan belum siap.
+Customer portal menampilkan informasi terkini beserta freshness dan gangguan yang relevan; jangan menampilkan status online palsu saat data stale.
+
+22. Audit, logs, and observability
+Audit event append-only secara aplikasi, mencatat actor, action, target, before/after yang aman, timestamp, request/correlation ID, approval, result, dan reason.
+Diagnostic logs terpisah dari audit. Redaction dilakukan saat sumber membuat log. Dilarang mencatat password, private keys, enrollment token, webhook secret, raw payment secret, dan VPN credential/config secret.
+Metrics: API latency/errors, DB health, worker lag, job age/retries, webhook lag, payment UNKNOWN age, provisioning latency, deletion backlog, quota freshness, Agent heartbeat, Xray health, certificate expiry, backup result, clock drift.
+Alert minimal: job stuck, payment unknown, paid-but-not-provisioned, deletion pending, Agent disconnected, Xray unhealthy, quota stale, cert expiry, backup failure, DB/disk pressure, and clock drift.
+
+23. Backup, restore, migration, and portability
+Backup mencakup PostgreSQL konsisten, object data yang diperlukan, konfigurasi non-secret, dan metadata; secret/CA recovery material dipisah dan dienkripsi. Simpan salinan offsite/immutable bila memungkinkan.
+Restore drill wajib dilakukan pada lingkungan terisolasi. Verifikasi DB integrity, decryptability, Super Admin access, audit continuity, CA/Agent trust, active jobs, dan rekonsiliasi external Xray sebelum cutover.
+Migrasi hosting harus memeriksa versi runtime, DB, schema, file storage, DNS/TLS, secrets, background workers, scheduler, egress, dan Agent connectivity. Node tidak boleh perlu diinstal ulang hanya karena Control Plane pindah hosting.
+Definisikan RPO/RTO, backup frequency, retention, encryption, restore ownership, dan recovery key custody sebelum produksi. Nilai final tidak boleh diklaim sebelum diuji.
+Backup yang berhasil dibuat belum berarti restore terbukti. Release production harus memiliki restore drill evidence.
+
+24. Master and Agent software updates
+Master dan Agent release harus signed, memiliki checksum, provenance, changelog, compatibility matrix, migration plan, preflight, backup, health checks, dan recovery strategy.
+Semua Master software update dan Agent/Node software update memerlukan persetujuan eksplisit Super Admin. Update tidak boleh berjalan hanya karena tersedia.
+Canary rollout: staging → satu Node canary → verifikasi → batch bertahap. Hentikan rollout otomatis jika health/compatibility gagal.
+Database rollback tidak selalu aman setelah data baru ditulis. Setiap rilis harus menyatakan apakah rollback didukung; jika tidak, sediakan forward-fix atau restore plan.
+Node Agent tidak boleh mengubah Xray secara tak terduga selama update. Dampak pada sesi pelanggan, reload/restart, dan maintenance window harus dinyatakan sebelum approval.
+
+25. Security and threat model
+Authentication: secure sessions, MFA admin, rate limits, brute-force controls, recovery flow, CSRF protection.
+Authorization: RBAC server-side, tenant/owner boundary, object-level checks, step-up approvals.
+Application: mitigasi XSS, SQLi, SSRF, IDOR, CSRF, privilege escalation, request smuggling, replay, unsafe deserialization.
+Secrets: envelope encryption, key separation, just-in-time access, masking, rotation, no secret in logs or source.
+Node: mTLS, local private key, least privilege, allowlist commands, signed updates, local journal, secure bootstrapping where available.
+Supply chain: pinned dependencies, SBOM, artifact signatures, vulnerability scanning, reproducible build where practical, release provenance.
+Operational: audit, alerts, incident response, revoke compromised Agent, rotate certificates, CA recovery, restore drill.
+Threat model wajib mencakup malicious/compromised Node, stolen enrollment token, compromised Super Admin, malicious update artifact, backup theft, payment webhook spoofing, and Control Plane compromise.
+
+26. Failure handling and degraded modes
+Control Plane unavailable: existing Xray accounts may continue operating locally; new provisioning, central quota updates, and remote changes pause. Node Agent must not invent or accept unverified commands.
+Agent unavailable: provisioning and deletion jobs remain durable and pending; no false success. Expiry deletion may be delayed and must alert; document that exact deletion depends on Node reachability and operational scheduler.
+Xray unhealthy: Node becomes ineligible for new assignments. Existing account state remains distinct from service health; do not silently migrate accounts without policy.
+Redis unavailable: system falls back to durable PostgreSQL polling/coordination where designed; no business state is lost.
+Database unavailable: fail closed for writes and financial/identity changes; do not simulate success.
+Payment provider unavailable: status remains Pending/Unknown until reconciliation; do not create duplicate charges.
+Quota source stale/reset: mark stale/new epoch and reconcile; do not subtract or double-count.
+Installer interrupted: preserve stage journal, report exact stage, allow safe resume or explicit rollback; do not claim Node ready.
+
+27. Data model and entity inventory
+Minimum logical entities: InstallationSettings, User, Role, Permission, Session, MFAFactor, Approval, CustomerProfile, Product, PackageTier, PriceRule, Promotion, Order, OrderLineSnapshot, Invoice, PaymentAttempt, PaymentWebhookInbox, Refund, ServerNode, NodeCompatibility, AgentIdentity, AgentCertificate, EnrollmentToken, NodeHeartbeat, NodeHealthSnapshot, ProtocolCapability, CapacityReservation, ProvisioningJob, OperationJournalReference, VPNAccount, ProtocolIdentity, QuotaSample, QuotaEpoch, QuotaLedgerEntry, QuotaAdjustment, Notification, IntegrationConfig, AuditEvent, BackupJob, RestoreJob, SoftwareRelease, UpdatePlan, SupportCase.
+Setiap entity harus memiliki primary key internal stabil, timestamps, status transitions, unique constraints, foreign keys, retention classification, and audit policy. Secret material disimpan terpisah/encrypted dan tidak menjadi field biasa yang dapat diekspor.
+ERD dan SQL DDL final adalah deliverable teknis tersendiri sebelum coding domain kritis. Blueprint ini menetapkan inventory dan relasi konseptual, bukan mengklaim DDL telah dibuat atau diuji.
+
+28. API and Agent contract requirements
+API versioned, OpenAPI documented, pagination/filtering, idempotency key untuk operasi mutasi yang dapat diulang, consistent error envelope, correlation IDs, rate limits, and RBAC.
+Agent contract versioned dan transport-independent: enrollment, heartbeat, capability report, command pull/receive, command ack, operation result, health, quota sample ingest, certificate lifecycle, and update verification.
+Command result harus menyertakan operation ID, Node ID, command schema version, state, timestamps, sanitized error code, and verification evidence reference.
+API/Agent contract tidak boleh mengizinkan browser atau customer memanggil command administratif secara langsung.
+
+29. Menu Server: pengalaman Admin
+Menu Server menampilkan daftar Node dengan region, provider, IP/endpoint yang sesuai permission, Server status, Agent status, Xray status, versi, kapasitas terpakai/tersedia, protokol, last heartbeat, dan last health check.
+Tambah Server memuat: identitas Node, region/provider, instruksi persiapan VPS, pilihan Instalasi Sekali Perintah dan Instalasi Manual, token enrollment, status bootstrap, status pairing, compatibility checks, dan hasil aktivasi.
+Detail Node memuat Overview, Health, Agent & Certificate, Xray & Protocols, Capacity, Accounts, Operations/Jobs, Logs yang disanitasi, Maintenance, Update, Audit, dan Archive.
+UI harus membedakan status VPS/provider reachability, Agent authentication/connectivity, Xray health, dan eligibility. Satu indikator hijau tidak boleh menyembunyikan kegagalan lapisan lain.
+Operasi berisiko (revoke, decommission, update, destructive config change) memerlukan preview impact, reason, step-up, approval sesuai policy, dan audit.
+
+30. Capacity, scheduling, and placement
+Node selection mempertimbangkan eligibility, available_slots, region/group, protocol capability, maintenance, health, customer policy, and placement rules.
+Scheduling harus deterministik dan dapat dijelaskan: simpan alasan pemilihan Node, kandidat yang ditolak dan alasan ringkas, serta capacity reservation ID.
+Reservation dilakukan atomik dalam transaksi DB. Gunakan locking/constraint yang mencegah oversubscription pada concurrent purchase/trial.
+max_accounts adalah batas bisnis yang dapat ditetapkan Admin; bukan perhitungan otomatis kemampuan jaringan. Telemetry CPU/RAM/bandwidth dan benchmark menjadi sinyal terpisah.
+
+31. Test strategy and acceptance gates
+Unit tests: state transitions, RBAC, price snapshot, reservation math, quota delta/epoch, expiry, idempotency, adapter normalization.
+Integration tests: PostgreSQL/outbox, worker retry, payment webhook, Agent mTLS enrollment, command allowlist, Xray create/inspect/delete, installer preflight, manual install parity.
+End-to-end: fresh install Master → create first Super Admin → configure domain/SMTP → create pending Node → one-command install on clean VPS → enrollment → compatibility pass → create trial/premium order → payment verification → provisioning → quota updates → exact expiry → verified deletion → historical retention.
+Failure injection: installer interrupted; token expired/replayed; Agent disconnect mid-command; Xray apply succeeded but response lost; duplicate webhook; payment PAID with provisioning failure; DB/Redis outage; counter reset; deletion unavailable; cert revoked; restore from backup; update canary failure.
+Security tests: SSRF, IDOR, privilege escalation, CSRF/XSS, command injection, path traversal, secret leakage, replay, mTLS identity spoofing, malicious artifact, backup exposure.
+Portability tests: supported cPanel/Plesk profiles and at least one dedicated Linux profile; verify persistent API/worker/scheduler, outbound connectivity, DB, filesystem, process supervision, and restore/migration.
+No feature is Done solely because UI exists or endpoint returns 200. Done requires tests, audit, retry/reconciliation, failure behavior, docs/runbook, and evidence.
+
+32. Build sequence and Definition of Ready/Done
+Phase 0 — Freeze contracts: finalize ERD, state machines, RBAC matrix, API/Agent contract, Node compatibility matrix, installer threat model, CA custody, data retention, and unresolved owner decisions.
+Phase 1 — Foundation: repository, CI, config/secrets, migrations, authentication/MFA, RBAC, audit, health/readiness, backup baseline, deployment preflight.
+Phase 2 — Fleet bootstrap: Node installer (one-command and manual parity), enrollment token, Agent identity/mTLS, compatibility, heartbeat, Xray adapter, Server UI.
+Phase 3 — Business core: catalog, price snapshot, customer, order, capacity reservation, payment adapters, durable jobs/outbox/inbox.
+Phase 4 — Lifecycle: provisioning saga, activation, expiry/deletion, reconciliation, capacity release, history.
+Phase 5 — Metering: quota samples, epochs, ledger, aggregation, freshness, adjustments.
+Phase 6 — Portals/integrations: public/customer/admin portal, SMTP, Cloudflare, payment UI, notification workflows.
+Phase 7 — Resilience and release: restore drills, update approval, chaos/failure tests, security tests, load tests, portability tests, operational runbooks.
+Definition of Ready: rules traceable; schema/state machines defined; API/Agent contracts reviewed; threat model and CA custody decided; compatibility scope known; acceptance tests mapped; blocking owner decisions closed.
+Definition of Done per feature: code reviewed; migration tested; unit/integration tests pass; authorization/audit verified; idempotency/retry/reconciliation covered; metrics/alerts; docs/runbook; no secret leakage; failure behavior demonstrated.
+Production release: E2E passed; failure injection passed; restore drill passed; security findings closed or formally accepted; migration and update plan tested; Super Admin approval enforced; release evidence archived.
+
+33. Open decisions before implementation
+Keputusan desain yang sudah ditetapkan: FastAPI + PostgreSQL + Redis; multiple active accounts per customer; quota per account aggregated across protocols; payment adapter architecture; Cloudflare integration subject to actual plan/API/permissions; Super Admin approval for master update; remote multi-node Control Plane; Node install via Opsi B; Add Server includes One-Command Install and Manual Install; Agent outbound-first mTLS; no hidden creator access; portable deployment profiles.
+Keputusan operasional yang masih harus ditetapkan sebelum produksi: supported OS/version matrix; Xray/Agent version policy; exact ports and firewall profile; Agent transport; enrollment token TTL; installer artifact hosting/signing; CA custody and recovery mechanism; reservation TTL; quota sampling interval/stale thresholds; RPO/RTO; retention periods; initial performance SLO and benchmark workload; provider-specific payment/Cloudflare capabilities.
+Nilai yang belum diputuskan tidak boleh diisi dengan angka karangan. Pilih melalui PoC, threat review, provider documentation, benchmark, dan persetujuan owner.
+
+34. Risiko dan batas klaim
+cPanel/Plesk tidak otomatis kompatibel. Kompatibilitas ditentukan oleh fitur paket hosting dan preflight, bukan nama panel.
+One-command installer tetap membutuhkan Admin menjalankan perintah pada VPS melalui SSH satu kali. Opsi B tidak berarti zero-terminal bootstrap.
+mTLS mengautentikasi Agent/server software, bukan membuktikan identitas fisik VPS atau mencegah kompromi root pada Node.
+Quota enforcement dan expiry deletion bergantung pada konektivitas Node, akurasi clock, scheduler, dan observability. Saat Node offline, deletion dapat tertunda; UI harus menyatakan kondisi ini.
+Kapasitas akun bukan jaminan throughput. Benchmark dan batas provider diperlukan.
+Dukungan protokol, Xray version, provider API, dan hosting capabilities hanya boleh diklaim setelah verifikasi dan pengujian.
+Dokumen blueprint tidak berarti implementasi selesai, aman teruji, atau siap produksi.
+
+35. Lampiran A — Alur penambahan Node
+Admin membuat Pending Node dari website: label, provider, region, endpoint, OS/architecture, capacity policy, protocol intent.
+Website menampilkan dua tab tutorial: One-Command Install (utama) dan Manual Install (alternatif).
+Admin menghasilkan token pairing sekali pakai yang terikat ke pending Node dan menyalin command installer atau mengikuti panduan manual.
+Admin masuk ke VPS via SSH dan menjalankan installer. Installer melakukan preflight, menampilkan rencana, meminta konfirmasi, memasang Xray-core + Agent + network/security config + local key identity.
+Agent mengirim CSR/public key dan enrollment proof. Control Plane memvalidasi token, binding, version, and policy; menerbitkan sertifikat client.
+Agent membuat koneksi outbound mTLS, mengirim capability/health report. Website menampilkan PASS/WARN/FAIL.
+Admin meninjau hasil dan mengaktifkan Node. Node eligible hanya jika seluruh hard gate lulus.
+Setelah aktif, Admin melakukan operasi harian dari website. SSH tidak diperlukan untuk workflow rutin.
+
+36. Lampiran B — Alur pembelian dan expiry
+Customer memilih paket/server policy. Sistem membuat order dan immutable price snapshot.
+Sistem memilih Node eligible dan membuat capacity reservation atomik.
+Payment adapter membuat instruksi pembayaran; webhook inbox memverifikasi signature, amount, currency, and provider reference.
+Setelah pembayaran terverifikasi, order menjadi PAID dan durable provisioning job dibuat.
+Agent menjalankan create pada Xray dan melakukan inspect. Hanya setelah verified account menjadi ACTIVE dan service period dimulai.
+Quota sampler mengirim counter per protocol identity; Control Plane mengagregasi upload+download lintas protokol dengan idempotent ledger.
+Pada expires_at, deletion job dibuat. Agent menghapus exact identities dan melakukan post-delete inspect.
+Setelah semua identitas dipastikan hilang, account menjadi EXPIRED dan history dipertahankan. Jika belum terkonfirmasi, status tetap Deletion Pending/Unknown dan sistem melakukan reconciliation.
+
+37. Lampiran C — Daftar acceptance criteria tingkat sistem
+Satu Master instance dapat mengelola beberapa Node di provider/region berbeda tanpa instalasi ulang website.
+Node dapat dimulai dari VPS kosong dengan OS supported dan dipersiapkan melalui One-Command Install atau Manual Install dengan hasil yang setara.
+Tidak ada password root Node yang disimpan di website; Agent private key dibuat lokal dan tidak meninggalkan VPS.
+Node yang belum authenticated/healthy/compatible tidak dapat menerima provisioning.
+Control Plane tidak memiliki generic SSH/shell capability ke Node.
+Customer dapat memiliki beberapa VPN account; quota per account menggabungkan semua protokol.
+Payment PAID tidak dianggap sebagai provisioning complete; unknown state direkonsiliasi.
+Expiry deletion exact-target, verified, idempotent, dan mempertahankan history.
+Master/Agent updates memerlukan Super Admin approval dan memiliki signed artifacts serta recovery plan.
+Backup restore, hosting migration, security tests, failure injection, and portability tests memiliki evidence sebelum production release.
+
+AUDIT RESOLVED BASELINE — REVISI DESAIN, BELUM IMPLEMENTASI
+
+
+38. Audit menyeluruh V1.5 — temuan dan resolusi
+Audit ini menilai kelengkapan desain, konsistensi state, keamanan, operasional, portabilitas, dan kesiapan menjadi spesifikasi implementasi. V1.5 memiliki fondasi yang baik, tetapi belum cukup presisi untuk langsung dijadikan kontrak coding tanpa tambahan. Temuan berikut telah dimasukkan sebagai ketentuan V1.6.
+ID
+Temuan V1.5
+Risiko bila dibiarkan
+Resolusi V1.6
+
+AUD-01
+Batas antara satu instalasi dan multi-tenant SaaS belum dinyatakan tegas.
+Implementasi dapat mencampur data beberapa pemilik tanpa isolasi tenant.
+V1.6 menetapkan satu deployment = satu organisasi/operator; multi-tenant SaaS bukan scope awal.
+
+AUD-02
+Bootstrap token dan trust pada installer belum cukup rinci.
+Token bocor/replay atau installer palsu dapat mengambil alih Node.
+Token hash-only, scoped, single-use, TTL pendek; release manifest ditandatangani; public key verifikasi dipin; private key Agent dibuat lokal.
+
+AUD-03
+Expiry tepat waktu bergantung pada Control Plane/Agent online.
+Node offline dapat membuat akun melewati expiry atau status salah.
+Signed expiry lease disimpan durable di Node; local expiry watchdog; startup gate menahan Xray dari trafik sampai overdue deletion/reconciliation selesai.
+
+AUD-04
+Race antara reservation expiry dan payment callback terlambat belum diatur.
+Pembayaran diterima tetapi slot sudah dilepas atau akun ganda dibuat.
+Late-paid reconciliation: re-reserve atomik atau masuk refund/manual resolution; jangan provisioning tanpa kapasitas.
+
+AUD-05
+Provisioning saga dan hasil eksternal ambigu belum punya kontrak rinci.
+Retry dapat membuat akun ganda atau menghapus akun salah.
+Operation ID, idempotency key, inspect-before-retry, immutable external identity, UNKNOWN state, reconciliation queue.
+
+AUD-06
+Klaim cPanel/Plesk portability masih mudah ditafsirkan universal.
+Pengguna memasang backend di shared hosting yang tidak mendukung worker persisten.
+Preflight capability gate; deployment profile frontend-only atau split backend; tidak ada klaim universal.
+
+AUD-07
+Agent command security perlu batas replay, lease, dan local journal lebih presisi.
+Command replay, salah target, atau hasil hilang dapat menyebabkan perubahan berulang.
+Signed command envelope, Node binding, nonce, deadline, sequence, allowlist, durable journal, fencing token.
+
+AUD-08
+Backup/restore belum mengatur konsistensi CA dan Agent identities secara cukup operasional.
+Restore dapat menghasilkan CA hilang, duplicate identity, atau Node tidak percaya Control Plane.
+Backup data dipisah dari CA recovery; restore mode isolated; rotate/re-enroll bila key/identity tidak dapat dipulihkan.
+
+AUD-09
+Quota meter belum mengunci aturan rollover, stale, dan event ordering.
+Double-count, undercount, atau tampilan kuota menyesatkan.
+Per-source epoch + sequence + unique event; out-of-order handling; freshness contract; reconciliation period.
+
+AUD-10
+Node capacity berbasis jumlah akun saja tanpa guard resource.
+Node dinyatakan siap padahal CPU/RAM/disk/throughput tidak memadai.
+max_accounts tetap batas bisnis; hard eligibility resource guard dan benchmark terpisah; tidak menjanjikan throughput.
+
+AUD-11
+Agent/Xray update, config drift, dan rollback belum cukup terdefinisi.
+Update dapat merusak layanan atau menimbulkan config drift.
+Signed release, staged rollout, config hash, pre/post health, maintenance approval, recovery plan.
+
+AUD-12
+Penghapusan akun dan retensi secret perlu pemisahan data historis vs credential aktif.
+Secret lama tersimpan terlalu lama atau audit kehilangan bukti.
+Credential dihapus/crypto-erased setelah kebutuhan operasional berakhir; metadata historis minimal dipertahankan.
+
+AUD-13
+Keamanan panel dan operasi sensitif perlu session/recovery controls lebih lengkap.
+Session theft atau recovery bypass MFA.
+Session rotation, revocation, CSRF, secure cookies, MFA recovery codes, step-up, alert login baru.
+
+AUD-14
+Kriteria kompatibilitas dan test evidence belum menentukan release gate yang objektif.
+Status Supported diberikan tanpa bukti kombinasi nyata.
+Compatibility matrix hanya Supported setelah CI/integration test pada kombinasi versi yang tercatat.
+
+AUD-15
+Operational runbooks dan incident response belum menjadi deliverable wajib.
+Operator tidak tahu tindakan saat compromise, payment mismatch, atau deletion backlog.
+Runbook wajib untuk Node compromise, CA compromise, payment UNKNOWN, paid-not-provisioned, restore, update failure, quota stale.
+
+Kesimpulan audit: temuan desain utama di atas telah ditutup pada dokumen ini. Namun, keputusan implementasi yang memerlukan PoC/benchmark/credential provider tetap dicatat sebagai OPEN dan bukan dianggap selesai.
+39. Batas scope dan model kepemilikan
+V1.6 menetapkan model awal: satu instalasi Control Plane melayani satu pemilik/operator bisnis dan satu kumpulan customer milik operator tersebut. Ini bukan platform SaaS multi-tenant untuk banyak reseller independen. Multi-tenant dapat menjadi fase produk terpisah dengan threat model, billing, tenant isolation, support access, dan data residency tersendiri.
+Instalasi boleh dipasang di hosting berbeda, tetapi semua komponen yang membentuk satu Control Plane harus terikat pada satu installation_id. Node hanya dapat enrolled ke satu Control Plane pada satu waktu, kecuali proses transfer ownership/re-enrollment yang eksplisit dan diaudit.
+Source code harus menyediakan konfigurasi deployment per instance, bukan mengirim telemetry wajib. Update checking boleh bersifat opt-in atau mengarah ke release repository yang dikonfigurasi pemilik. Tidak ada call-home wajib.
+40. Bootstrap installer dan supply-chain trust — spesifikasi final
+Admin membuat record Pending Node di website dan memilih OS, arsitektur, release channel, region, serta capacity policy.
+Website menerbitkan enrollment token acak berkekuatan tinggi. Database hanya menyimpan hash token, scope satu Node, expiry, status unused/consumed/revoked, dan metadata audit. Token hanya dapat digunakan sekali.
+Website menghasilkan command bootstrap yang menunjuk ke artefak installer versi spesifik dan manifest bertanda tangan. Public verification key/fingerprint resmi harus sudah tersedia pada instruksi bootstrap yang terverifikasi; installer memverifikasi signature dan checksum sebelum menjalankan payload.
+Installer memeriksa OS/version/architecture, privilege, disk/RAM, clock, DNS, egress, port conflicts, firewall manager, existing Xray/Agent, dan kemungkinan service conflict. Jika mendeteksi Xray/Agent yang tidak dikenal atau konfigurasi produksi, default-nya abort tanpa overwrite.
+Installer menampilkan rencana perubahan dan meminta konfirmasi lokal. Untuk unattended installation, opsi non-interaktif hanya boleh tersedia dengan flag eksplisit dan output audit yang tetap jelas.
+Agent membuat private key di VPS dengan permission minimum, membuat CSR, lalu mengirim public CSR dan enrollment proof melalui TLS. Control Plane memvalidasi token, Node binding, compatibility policy, dan replay state sebelum menerbitkan client certificate.
+Token tidak boleh ditulis ke log, telemetry, shell output permanen, atau file world-readable. UI memperingatkan bahwa command dapat tersimpan di shell history; sediakan token revoke dan generate ulang. Token tidak boleh menjadi kredensial jangka panjang.
+Installer memasang Xray-core dan Agent dari versi yang dipin, konfigurasi service, local operation journal, health probe, dan firewall rules minimal. Tidak membuka port management publik yang tidak dibutuhkan. Inbound VPN ports harus sesuai protokol yang dipilih dan dijelaskan sebelum aktivasi.
+Installer mencatat manifest versi, checksum, signature result, perubahan file/service/firewall, dan tahap instalasi. Laporan tidak boleh memuat secret/private key.
+Instalasi manual harus menggunakan artefak, versi, kebijakan, dan acceptance checks yang sama. Manual vs one-command berbeda pada cara operator mengeksekusi langkah, bukan hasil keamanan atau konfigurasi.
+Perintah one-command yang ditampilkan website bukanlah remote SSH execution. Admin sendiri menjalankannya pada VPS. Jangan menggunakan pola unduh-pipa-shell tanpa verifikasi signature dan pinning artefak.
+Installer wajib idempotent dan memiliki stage journal. Re-run harus mendeteksi state existing dan menawarkan resume/repair yang aman. Uninstall harus terpisah dari decommission dan tidak boleh menghapus data pelanggan secara otomatis.
+41. Expiry enforcement saat Node terputus
+Business rule tetap: akun premium harus berakhir pada expires_at yang tepat dan tidak memiliki grace period. Untuk mengurangi ketergantungan pada Control Plane yang selalu online, setiap provisioning/update lease membawa expires_at yang ditandatangani Control Plane dan disimpan durable oleh Agent lokal.
+Agent menjalankan local expiry watchdog menggunakan clock monotonic/wall-clock checks, memantau clock drift, dan membuat deletion operation lokal saat expiry. Jadwal lokal harus bertahan setelah reboot. Agent tidak boleh mengubah expires_at tanpa command terotorisasi dan signed lease baru.
+Saat Node boot, service guard harus mencegah Xray menerima trafik pelanggan sebelum Agent menyelesaikan pemeriksaan overdue expiry/deletion queue dan validasi config. Urutan systemd/service dependency dan fail-closed behavior wajib diuji.
+Jika Control Plane tidak tersedia tetapi Agent dan Xray Node masih berjalan, local watchdog tetap dapat menghapus akun yang telah mencapai expiry berdasarkan lease yang telah diterima. Jika VPS/Agent mati pada saat expiry, penghapusan fisik tidak mungkin terjadi saat mesin mati; saat boot berikutnya, overdue account harus dihapus sebelum Xray dibuka untuk trafik. UI pusat menunjukkan Deletion Delayed/Node Offline, bukan mengklaim deletion selesai tepat waktu.
+Akurasi tepat waktu memiliki batas clock dan scheduling OS. Node wajib NTP/time synchronization, clock drift monitoring, dan alert. Acceptance test mengukur toleransi yang disepakati; blueprint tidak mengklaim determinisme real-time absolut.
+42. Payment, reservation, dan provisioning race handling
+Capacity reservation harus mempunyai reservation_id, order_id, Node ID, expiry, state, dan fencing/version. Unique constraints dan transaksi DB mencegah dua checkout memakai slot terakhir secara bersamaan.
+Sebelum melepas reservation yang timeout, sistem memeriksa payment state dan melakukan provider reconciliation bila status belum final. Jika callback PAID datang setelah reservation dilepas, jangan langsung provision. Jalankan late-paid handler: coba reserve ulang pada Node eligible; jika gagal, masuk refund/manual resolution sesuai provider capability.
+Payment webhook diproses melalui durable inbox: verifikasi signature, provider account, merchant reference, amount, currency, status final, dan deduplication key. Callback duplikat harus aman.
+Provisioning job menjalankan langkah prepare → apply → inspect → verify. Jika response Agent hilang setelah apply, status menjadi UNKNOWN dan worker harus inspect berdasarkan operation_id/external identity sebelum retry. Dilarang membuat identity kedua hanya karena timeout.
+Jika sebagian protokol berhasil dan sebagian gagal, account tetap Provisioning/Partial Failure. Sistem menjalankan repair atau exact-target compensation sesuai policy; tidak menandai ACTIVE sampai seluruh identity yang diwajibkan diverifikasi.
+Refund bukan bukti bahwa Xray account sudah dihapus. Refund workflow dan account deletion workflow terpisah, dengan reconciliation keduanya.
+43. Agent command envelope, journal, dan fencing
+Setiap command memiliki command_id, operation_id, installation_id, node_id, schema_version, issued_at, expires_at, nonce/sequence, idempotency_key, actor/approval reference, payload hash, dan signature/MAC sesuai desain trust. Agent memverifikasi mTLS peer, Node binding, expiry, replay, schema, dan allowlist.
+Agent menyimpan command receipt dan operation journal secara durable sebelum menjalankan side effect. Status minimum: RECEIVED, VALIDATED, RUNNING, SUCCEEDED, FAILED, UNKNOWN, RECONCILING. Setelah restart, Agent memulihkan operasi yang belum final dan melakukan inspect sebelum mengulang.
+Fencing token/version mencegah worker lama atau command terlambat menimpa operasi yang lebih baru. Command destructive memerlukan explicit target identity dan tidak menerima wildcard.
+Agent mengembalikan sanitized evidence: operation ID, target identity hash/reference, pre/post state, config version/hash, timestamps, result, and error code. Jangan mengirim private key, raw credentials, atau full secrets.
+44. Quota metering — aturan konsistensi
+Quota sample key minimal: installation_id, node_id, account_id, protocol_identity_id, counter_epoch_id, source_sequence/sample_id, direction, counter_value, unit, sampled_at, received_at, source_version. Sample ID harus unik dan deduplicated.
+Counter monotonicity hanya diasumsikan dalam satu epoch. Agent membuat epoch baru saat counter reset, Xray restart yang mereset statistik, identity recreate, atau sumber data berubah. Control Plane tidak boleh menghitung delta negatif.
+Out-of-order sample tidak boleh menurunkan total pemakaian. Gunakan sequence/watermark dan reconciliation policy. Bila sumber tidak menyediakan sequence stabil, simpan raw sample dan hitung delta dengan aturan waktu/epoch yang eksplisit serta tandai confidence.
+Account aggregate = sum(upload + download) semua protocol identities yang terhubung pada account tersebut. Unit disimpan dalam byte integer; konversi GB/GiB untuk UI harus konsisten dan label harus jelas.
+Quota display wajib menunjukkan last_synced_at, freshness state (Fresh/Delayed/Stale/Unknown), dan kemungkinan overshoot akibat polling interval. Admin adjustment wajib membuat ledger entry terpisah, tidak mengedit raw samples.
+Enforcement policy harus membedakan soft threshold, hard cutoff, propagation delay, dan offline behavior. Jika Node offline, cutoff tidak boleh dianggap sudah diterapkan sampai Agent mengonfirmasi. Rencana local signed quota lease/cap enforcement perlu PoC sebelum diklaim hard enforcement.
+45. Security hardening untuk Admin dan Customer
+Session cookie: Secure, HttpOnly, SameSite yang sesuai; session ID rotate setelah login, MFA, privilege change, dan recovery; idle/absolute timeout configurable.
+CSRF protection untuk browser session; CORS allowlist; CSP/security headers; rate limit login, MFA, password reset, enrollment, payment endpoints, dan public trial.
+MFA recovery menggunakan recovery codes sekali pakai atau proses verifikasi owner yang diaudit. Support tidak boleh bypass MFA secara diam-diam.
+Admin login baru, perubahan email/password/MFA, perubahan role, API credential, CA action, dan update approval menghasilkan notifikasi dan audit event.
+Customer hanya dapat melihat account/order/config miliknya melalui object-level authorization; ID yang sulit ditebak bukan pengganti authorization.
+Secret encryption key tidak boleh disimpan berdampingan tanpa proteksi dengan ciphertext. Sediakan key rotation, backup recovery, dan documented key-loss behavior.
+Data retention schedule memisahkan audit, transaksi keuangan, account metadata, IP/security logs, quota raw samples, dan credential secrets. Retensi final harus dikonfigurasi sesuai kebutuhan bisnis dan kewajiban hukum yang berlaku.
+Admin export dan backup harus dilindungi role, step-up MFA, audit, encryption, dan opsi redaction.
+46. Node resource guard dan operational readiness
+Node eligibility tidak boleh hanya bergantung pada max_accounts. Tambahkan hard guards yang dapat dikonfigurasi untuk disk free minimum, RAM pressure, CPU/load threshold, Xray health, Agent health, certificate validity, clock drift, protocol capability, inbound reachability (jika dapat diuji), dan recent telemetry freshness.
+Resource thresholds awal harus ditentukan melalui benchmark pada VPS/provider/region dan workload nyata. Jangan menetapkan jumlah akun maksimum universal. Admin boleh menetapkan max_accounts manual tetapi UI harus menjelaskan bahwa angka tersebut adalah batas administratif, bukan jaminan performa.
+Node Health menampilkan raw measurements, sampling time, threshold, dan status. Node dengan telemetry stale tidak boleh diberi status sehat hanya karena heartbeat Agent masih hidup.
+47. Backup, restore, key custody, dan disaster recovery
+Pisahkan tiga kelas backup: (1) business data/database; (2) configuration/object data; (3) key recovery material/CA. CA root private key tetap offline atau dalam HSM/KMS sesuai pilihan implementasi; online Control Plane hanya menggunakan intermediate/issuer dengan scope terbatas.
+Restore dilakukan di isolated recovery environment dengan outbound integrations disabled. Operator memverifikasi installation_id, DB integrity, schema, secrets decryptability, audit continuity, certificate trust, Node ownership, payment reconciliation, and pending jobs sebelum cutover.
+Jika CA root/intermediate key hilang atau dicurigai kompromi, jangan membuat CA baru diam-diam. Jalankan documented CA recovery/rotation, revoke/re-enroll Agent certificates, dan rekonsiliasi Node trust.
+RPO/RTO, backup frequency, retention, offsite location, encryption, restore test cadence, and owner responsibilities adalah release blockers yang harus diputuskan sebelum production.
+Backup tidak boleh dianggap sukses hanya karena file terbuat. Validasi checksum, encryption, upload completion, retention, dan restore drill evidence.
+48. Observability, SLO, dan runbook wajib
+SLO awal tidak boleh diisi angka tanpa baseline. Sebelum production, tetapkan availability target Control Plane, API latency, provisioning completion time, quota freshness, deletion processing delay, Agent connectivity, and backup recovery objectives.
+Runbook minimum: install/resume/uninstall Node; rotate/revoke Agent certificate; Node compromise; Control Plane compromise; CA compromise/loss; Xray unhealthy; payment PAID but no account; payment UNKNOWN; duplicate webhook; provisioning UNKNOWN; deletion backlog; quota stale/reset; backup restore; failed Master/Agent update; hosting migration; Super Admin lockout.
+Setiap runbook menyebut trigger, impact, containment, evidence to collect, safe actions, prohibited actions, recovery steps, verification, communication, and post-incident review.
+49. Release gates dan Definition of Ready yang diperketat
+Gate
+Syarat lulus wajib
+Bukti yang disimpan
+
+G0 — Design Freeze
+ERD/DDL, state machines, RBAC, API/Agent contract, threat model, CA custody, OS matrix, retention, RPO/RTO disetujui.
+Signed design decision log dan versioned specification.
+
+G1 — Secure Bootstrap
+Installer signature verification, token single-use/expiry, idempotency, clean VPS install, manual parity, safe abort/resume.
+Installer logs tersanitasi, test reports, artifact signature verification.
+
+G2 — Fleet Control
+mTLS enrollment, command replay protection, heartbeat, compatibility, health separation, revoke/re-enroll.
+Integration test evidence dan Agent journal.
+
+G3 — Business Transaction
+Order snapshot, atomic reservation, payment verification, late-paid handling, durable saga, reconciliation.
+E2E reports, webhook replay tests, payment sandbox evidence.
+
+G4 — Account Lifecycle
+Verified create, quota ledger, local expiry watchdog, boot guard, exact deletion, history retention.
+Node-side expiry tests termasuk Control Plane offline/reboot.
+
+G5 — Resilience/Security
+Failure injection, security tests, restore drill, update approval/canary, incident runbooks.
+Test evidence, findings register, accepted-risk approvals.
+
+G6 — Portability/Production
+Hosting profile preflight, migration, resource benchmarks, operational SLO, support matrix.
+Compatibility matrix, benchmark, restore and deployment evidence.
+
+Tidak boleh menyebut blueprint atau software 'siap produksi' hanya karena semua bagian dokumen telah ditulis. Production-ready hanya setelah seluruh release gates yang relevan lulus dengan bukti.
+50. Daftar keputusan yang tetap terbuka (tidak boleh ditebak)
+Keputusan
+Mengapa belum boleh difinalkan
+Metode penetapan
+
+OS/distribution awal Node
+Harus sesuai Xray/Agent/dependency dan hasil uji nyata.
+PoC clean VPS dan CI matrix.
+
+Xray-core & Agent release policy
+Harus ada kompatibilitas, security patch, dan rollback policy.
+Pin version, regression, staged test.
+
+Protocol/inbound profiles
+Port, TLS, WS/gRPC, domain, firewall bergantung kebutuhan deployment.
+Threat review dan interoperability test.
+
+Agent transport
+HTTPS long-poll/WebSocket/gRPC memiliki tradeoff hosting dan operasional.
+PoC pada cPanel-compatible backend dan dedicated host.
+
+CA custody & recovery
+Kesalahan dapat memutus trust semua Node.
+Threat model, offline/HSM/KMS evaluation, restore drill.
+
+Enrollment token TTL
+Tradeoff keamanan dan kenyamanan instalasi.
+Usability + abuse testing; default pendek dan configurable.
+
+Quota sample interval & stale thresholds
+Bergantung sumber statistik dan beban Node.
+Benchmark, accuracy test, overshoot measurement.
+
+Capacity thresholds & max_accounts defaults
+Bergantung ukuran VPS/provider dan traffic nyata.
+Load test per instance class.
+
+Reservation TTL & late payment policy
+Bergantung payment provider callback/expiry semantics.
+Sandbox testing per adapter.
+
+RPO/RTO, retention, SLO
+Harus sesuai biaya dan kebutuhan operator.
+Owner approval dan operational test.
+
+Hosting support matrix
+Paket cPanel/Plesk berbeda-beda.
+Preflight pada paket hosting nyata.
+
+51. Keputusan desain final yang disetujui untuk baseline
+Standalone, self-hosted, white-label; satu instalasi untuk satu operator pada fase awal.
+Control Plane dapat dipasang pada hosting yang memenuhi prasyarat; cPanel/Plesk tidak dijamin universal dan dapat menjadi frontend-only.
+Satu Control Plane mengelola banyak remote Node di berbagai provider/region.
+Node menggunakan Opsi B: VPS disiapkan melalui installer resmi sebelum enrollment.
+Menu Tambah Server menyediakan Instalasi Sekali Perintah dan Instalasi Manual; keduanya menghasilkan konfigurasi dan security posture yang sama.
+Installer memasang Xray-core, Node Agent, konfigurasi jaringan minimum, service/monitoring, dan identitas keamanan awal.
+Admin mengelola Node dari website setelah enrollment; website tidak menyimpan password root/SSH dan tidak memiliki arbitrary shell.
+Agent outbound-first mTLS, private key dibuat lokal, command allowlist, durable journal, dan signed software releases.
+Multiple VPN accounts per customer; paket premium dibedakan kuota bandwidth; quota agregat upload+download lintas protokol.
+Trial 3/5/7 hari sebagai baseline awal dan dapat dikonfigurasi; anti-abuse tidak mengklaim IP/device fingerprint sebagai bukti identitas.
+Pembelian premium membuat akun baru; tidak ada renewal/top-up diam-diam.
+Expiry tidak memiliki grace period; deletion harus diverifikasi dan histori dipertahankan. Local expiry watchdog dan boot guard ditambahkan.
+Payment adapters provider-independent; payment PAID terpisah dari provisioning success; late-paid dan UNKNOWN direkonsiliasi.
+Master dan Agent/Node software update memerlukan persetujuan eksplisit Super Admin.
+Tidak ada creator backdoor, mandatory license activation, central kill switch, atau mandatory telemetry.
+52. Status akhir audit
+V1.6 adalah baseline desain yang telah diperluas dan dikoreksi berdasarkan audit dokumen V1.5. Temuan desain yang dapat ditutup pada tingkat blueprint telah dimasukkan. Dokumen ini dapat dipakai sebagai dasar untuk tahap berikutnya: Design Freeze teknis, ERD/DDL, API contract, Agent contract, installer specification, dan test plan.
+Dokumen ini belum merupakan source code, belum membuktikan bahwa installer berjalan, belum membuktikan kompatibilitas hosting/VPS, dan belum lulus pengujian keamanan atau produksi. Implementasi hanya boleh dimulai setelah Gate G0 dan keputusan yang menjadi blocker untuk modul terkait disetujui.
+Perubahan versi: V1.6 menambahkan resolusi audit, bootstrap supply-chain trust, local expiry enforcement, payment/reservation race handling, Agent command envelope/journal, quota consistency, admin security, resource guards, disaster recovery, runbooks, release gates, dan daftar keputusan terbuka.
